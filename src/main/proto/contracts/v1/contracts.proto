@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+package contracts.v1;
+
+option java_multiple_files = true;
+option java_package = "io.github.rahulmirashi.contracts.v1";
+option java_outer_classname = "ContractsProto";
+
+service ContractService {
+  rpc ValidateTerms(ContractTerms) returns (ValidationResult);
+  // Estimates one eligible revenue split. No money is transferred.
+  rpc CalculatePayment(PaymentRequest) returns (PaymentEstimate);
+}
+
+message ContractTerms {
+  string partner_name = 1;
+  // 6500 means 65%. Presence distinguishes a missing share from an explicit zero.
+  optional int32 revenue_share_bps = 2;
+  string currency = 3;
+  string start_date = 4; // YYYY-MM-DD
+  string end_date = 5;   // YYYY-MM-DD, inclusive
+  PaymentFrequency payment_frequency = 6;
+}
+
+enum PaymentFrequency {
+  PAYMENT_FREQUENCY_UNSPECIFIED = 0;
+  PAYMENT_FREQUENCY_MONTHLY = 1;
+  PAYMENT_FREQUENCY_QUARTERLY = 2;
+}
+
+message ValidationResult {
+  bool valid = 1;
+  repeated FieldViolation violations = 2;
+}
+
+message FieldViolation {
+  string field = 1;
+  string message = 2;
+}
+
+message PaymentRequest {
+  ContractTerms terms = 1;
+  string eligible_revenue = 2; // Plain decimal in the contract currency, e.g. "100.25".
+}
+
+message PaymentEstimate {
+  string currency = 1;
+  string eligible_revenue = 2;
+  string partner_amount = 3;
+  string platform_amount = 4;
+}
