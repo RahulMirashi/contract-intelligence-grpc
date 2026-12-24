@@ -2,7 +2,7 @@
 
 A Java service that checks proposed commercial terms before a person reviews them.
 It validates structured inputs and estimates the partner and platform shares of revenue.
-It uses synthetic examples, keeps no records and makes no external AI calls.
+It supports optional PostgreSQL history for synthetic examples and makes no external AI calls.
 
 ## Run locally
 
@@ -43,7 +43,7 @@ Keep it local and use synthetic data only.
 
 ## API
 
-[contracts.proto](src/main/proto/contracts/v1/contracts.proto) defines two unary RPCs. The first is
+[contracts.proto](src/main/proto/contracts/v1/contracts.proto) defines six unary RPCs including
 `contracts.v1.ContractService/ValidateTerms`. A successful RPC can return invalid terms.
 The response includes a validity flag and a list of field names and messages.
 
@@ -81,6 +81,62 @@ This demo assumes eligible revenue is already supplied for the correct period.
 It validates dates and frequency but does not calculate eligibility, prorate, apply
 taxes, convert currencies, handle refunds or transfer funds.
 
+## PostgreSQL contract history
+
+For the isolated Windows demo, use PowerShell 7 and PostgreSQL 17 binaries.
+Run from the repository root in terminal 1:
+
+```powershell
+./scripts/database.ps1
+$env:CONTRACT_DB_TEST = 'true'
+mvn clean verify
+mvn exec:java "-Dexec.mainClass=io.github.rahulmirashi.contracts.ContractServer"
+```
+
+The [helper](scripts/database.ps1) starts a separate cluster on 127.0.0.1:55432,
+generates a local password, and sets environment variables in that terminal.
+Use -Bin to specify a different PostgreSQL bin directory. The private/ folder
+contains the password and database files. Keep it private and out of Git.
+The local demo account owns the cluster. Only use synthetic data.
+Integration tests are opt-in and leave synthetic contracts in the configured database.
+
+In terminal 2, create an example, revise the share from 65% to 70%, and approve version 2:
+
+```powershell
+mvn exec:java "-Dexec.mainClass=io.github.rahulmirashi.contracts.StorageDemo"
+# Replace UUID with the printed contract_id to fetch the latest version.
+mvn exec:java "-Dexec.mainClass=io.github.rahulmirashi.contracts.StorageDemo" "-Dexec.args=UUID"
+```
+
+Stop the Java server with Ctrl+C, then run `./scripts/database.ps1 stop`.
+Run the helper again before restarting the server in a new terminal.
+For a dedicated external development database set CONTRACT_DB_URL (JDBC URL),
+CONTRACT_DB_USER and CONTRACT_DB_PASSWORD instead. The startup account needs
+permission to initialise the [schema](src/main/resources/db/schema.sql).
+Without CONTRACT_DB_URL only validation and estimation are available.
+
+| RPC | Behaviour |
+| --- | --- |
+| CreateContract | Validate and store terms under a new UUID at version 1. |
+| GetContract | Supply contract_id and optionally version. Zero selects latest. |
+| ReviseContract | Supply base ID, positive version and complete replacement terms. A stale base returns ABORTED. |
+| ReviewContract | Record one APPROVED or REJECTED decision per exact version. A second review returns ALREADY_EXISTS. |
+
+[ContractStore](src/main/java/io/github/rahulmirashi/contracts/ContractStore.java)
+uses parameterised JDBC statements. Each write and read-back share one transaction.
+The composite primary key prevents two editors from claiming the same version.
+The review foreign key binds the decision to one snapshot. A new version starts
+pending. Reviewer names are supplied by the caller without identity verification.
+Payment estimates remain independent of stored approvals.
+
+```sql
+SELECT v.contract_id, v.version, v.partner_name, v.revenue_share_bps,
+       COALESCE(r.decision, 'PENDING') AS status
+FROM contracts.contract_versions v
+LEFT JOIN contracts.reviews r USING (contract_id, version)
+ORDER BY v.contract_id, v.version;
+```
+
 ## Code map
 
 - [ContractServer](src/main/java/io/github/rahulmirashi/contracts/ContractServer.java) handles transport.
@@ -90,7 +146,5 @@ taxes, convert currencies, handle refunds or transfer funds.
 
 ## Next milestones
 
-
-1. Persist versioned terms and review decisions in PostgreSQL.
-2. Extract proposed fields from synthetic contracts, preserving source evidence and missing values.
-3. Add a review interface, containerised local setup and continuous integration.
+1. Extract proposed fields from synthetic contracts, preserving source evidence and missing values.
+2. Add a review interface, containerised local setup and continuous integration.

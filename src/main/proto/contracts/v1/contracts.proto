@@ -7,6 +7,10 @@ option java_package = "io.github.rahulmirashi.contracts.v1";
 option java_outer_classname = "ContractsProto";
 
 service ContractService {
+  rpc CreateContract(ContractTerms) returns (StoredContract);
+  rpc GetContract(ContractKey) returns (StoredContract);
+  rpc ReviseContract(RevisionRequest) returns (StoredContract);
+  rpc ReviewContract(ReviewRequest) returns (StoredContract);
   rpc ValidateTerms(ContractTerms) returns (ValidationResult);
   // Estimates one eligible revenue split. No money is transferred.
   rpc CalculatePayment(PaymentRequest) returns (PaymentEstimate);
@@ -48,4 +52,35 @@ message PaymentEstimate {
   string eligible_revenue = 2;
   string partner_amount = 3;
   string platform_amount = 4;
+}
+
+message ContractKey {
+  string contract_id = 1;
+  int32 version = 2; // Zero requests the latest version for reads only.
+}
+
+message RevisionRequest {
+  ContractKey base = 1;
+  ContractTerms terms = 2;
+}
+
+enum ReviewDecision {
+  PENDING = 0;
+  APPROVED = 1;
+  REJECTED = 2;
+}
+
+message ReviewRequest {
+  ContractKey key = 1;
+  ReviewDecision decision = 2;
+  string reviewer = 3;
+}
+
+message StoredContract {
+  ContractKey key = 1;
+  ContractTerms terms = 2;
+  string created_at = 3; // UTC ISO-8601
+  ReviewDecision decision = 4;
+  string reviewer = 5;
+  string reviewed_at = 6; // UTC ISO-8601, empty until reviewed
 }

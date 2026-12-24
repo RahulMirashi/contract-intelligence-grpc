@@ -1,10 +1,8 @@
 package io.github.rahulmirashi.contracts;
 
-import io.github.rahulmirashi.contracts.v1.ContractServiceGrpc;
-import io.github.rahulmirashi.contracts.v1.ContractTerms;
-import io.github.rahulmirashi.contracts.v1.ValidationResult;
-import io.github.rahulmirashi.contracts.v1.PaymentRequest;
-import io.github.rahulmirashi.contracts.v1.PaymentEstimate;
+import io.github.rahulmirashi.contracts.v1.*;
+import java.sql.SQLException;
+import io.grpc.StatusRuntimeException;
 import io.grpc.Status;
 import io.grpc.Server;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
@@ -13,6 +11,53 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 
 public final class ContractServer extends ContractServiceGrpc.ContractServiceImplBase {
+    private final ContractStore store;
+
+    private ContractServer(ContractStore store) {
+        this.store = store;
+    }
+
+    @Override
+    public void createContract(ContractTerms terms, StreamObserver<StoredContract> observer) {
+        respond(observer, () -> store.create(terms));
+    }
+
+    @Override
+    public void getContract(ContractKey key, StreamObserver<StoredContract> observer) {
+        respond(observer, () -> store.get(key));
+    }
+
+    @Override
+    public void reviseContract(RevisionRequest request, StreamObserver<StoredContract> observer) {
+        respond(observer, () -> store.revise(request));
+    }
+
+    @Override
+    public void reviewContract(ReviewRequest request, StreamObserver<StoredContract> observer) {
+        respond(observer, () -> store.review(request));
+    }
+
+    private interface StorageCall {
+        StoredContract run() throws SQLException;
+    }
+
+    private void respond(StreamObserver<StoredContract> observer, StorageCall call) {
+        if (store == null) {
+            observer.onError(Status.FAILED_PRECONDITION.withDescription("Storage is disabled. Configure CONTRACT_DB_URL.")
+                    .asRuntimeException());
+            return;
+        }
+        try {
+            observer.onNext(call.run());
+            observer.onCompleted();
+        } catch (StatusRuntimeException error) {
+            observer.onError(error);
+        } catch (SQLException error) {
+            System.err.println("Contract storage failure, SQLSTATE " + error.getSQLState());
+            observer.onError(Status.INTERNAL.withDescription("Database operation failed.").asRuntimeException());
+        }
+    }
+
     static final int PORT = 50051;
 
     @Override
@@ -35,13 +80,19 @@ public final class ContractServer extends ContractServiceGrpc.ContractServiceImp
     }
 
     static Server start(int port) throws IOException {
+        return start(port, null);
+    }
+
+    static Server start(int port, ContractStore store) throws IOException {
         return NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", port))
-                .addService(new ContractServer())
+                .addService(new ContractServer(store))
                 .build().start();
     }
 
-    public static void main(String[] args) throws IOException, InterruptedException {
-        Server server = start(PORT);
+    public static void main(String[] args) throws IOException, InterruptedException, SQLException {
+        var store = ContractStore.fromEnvironment();
+        System.out.println(store == null ? "Storage disabled" : "PostgreSQL storage enabled");
+        Server server = start(PORT, store);
         Runtime.getRuntime().addShutdownHook(new Thread(server::shutdown));
         System.out.println("ContractService listening on 127.0.0.1:" + server.getPort());
         server.awaitTermination();
