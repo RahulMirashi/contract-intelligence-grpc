@@ -43,7 +43,7 @@ Keep it local and use synthetic data only.
 
 ## API
 
-[contracts.proto](src/main/proto/contracts/v1/contracts.proto) defines six unary RPCs including
+[contracts.proto](src/main/proto/contracts/v1/contracts.proto) defines seven unary RPCs including
 `contracts.v1.ContractService/ValidateTerms`. A successful RPC can return invalid terms.
 The response includes a validity flag and a list of field names and messages.
 
@@ -57,6 +57,33 @@ The response includes a validity flag and a list of field names and messages.
 
 These are sample business rules. A passing result says nothing about whether a document
 was interpreted correctly or a payment has been authorised.
+
+## PDF ingestion
+
+Run `mvn clean verify` to generate a synthetic three-page fixture at
+`target/example-contract.pdf`. Start ContractServer as above, then in terminal 2 run:
+
+```powershell
+mvn exec:java "-Dexec.mainClass=io.github.rahulmirashi.contracts.PdfClient" "-Dexec.args=target/example-contract.pdf"
+```
+
+[PdfClient](src/main/java/io/github/rahulmirashi/contracts/PdfClient.java) reads a local
+file and sends its bytes to IngestPdf. The server never opens a client-supplied path.
+[PdfIngestor](src/main/java/io/github/rahulmirashi/contracts/PdfIngestor.java) uses Apache
+PDFBox to extract text in one pass. Each page retains its one-based source number.
+A page with no text returns an empty string, shown by the client as [No extractable text].
+The sample's 65% clause is on page 3 after a blank page.
+
+| gRPC status | Meaning |
+| --- | --- |
+| INVALID_ARGUMENT | Empty upload or unreadable PDF |
+| FAILED_PRECONDITION | Encrypted file or no extractable text in the whole document |
+| RESOURCE_EXHAUSTED | Over 8 MiB, 100 pages or 500,000 UTF-16 code units of extracted output including separators |
+
+The RPC requires no database. It does not save the file, interpret clauses, run OCR
+or call an AI provider. The CLI prints document text. Check the original for columns,
+tables and missing text. Use only trusted synthetic documents on localhost. These
+limits do not bound all parser memory or CPU usage.
 
 ## Payment estimates
 

@@ -7,6 +7,8 @@ option java_package = "io.github.rahulmirashi.contracts.v1";
 option java_outer_classname = "ContractsProto";
 
 service ContractService {
+  // Extract page text for review without creating or changing any contract.
+  rpc IngestPdf(PdfRequest) returns (ExtractedDocument);
   rpc CreateContract(ContractTerms) returns (StoredContract);
   rpc GetContract(ContractKey) returns (StoredContract);
   rpc ReviseContract(RevisionRequest) returns (StoredContract);
@@ -83,4 +85,17 @@ message StoredContract {
   ReviewDecision decision = 4;
   string reviewer = 5;
   string reviewed_at = 6; // UTC ISO-8601, empty until reviewed
+}
+
+message PdfRequest {
+  bytes pdf = 1;
+}
+
+message ExtractedDocument {
+  repeated ExtractedPage pages = 1;
+}
+
+message ExtractedPage {
+  int32 page_number = 1; // One-based source page, including empty pages.
+  string text = 2;
 }

@@ -18,6 +18,16 @@ public final class ContractServer extends ContractServiceGrpc.ContractServiceImp
     }
 
     @Override
+    public void ingestPdf(PdfRequest request, StreamObserver<ExtractedDocument> observer) {
+        try {
+            observer.onNext(PdfIngestor.extract(request.getPdf()));
+            observer.onCompleted();
+        } catch (StatusRuntimeException error) {
+            observer.onError(error);
+        }
+    }
+
+    @Override
     public void createContract(ContractTerms terms, StreamObserver<StoredContract> observer) {
         respond(observer, () -> store.create(terms));
     }
@@ -85,6 +95,7 @@ public final class ContractServer extends ContractServiceGrpc.ContractServiceImp
 
     static Server start(int port, ContractStore store) throws IOException {
         return NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", port))
+                .maxInboundMessageSize(PdfIngestor.MAX_BYTES + 1024)
                 .addService(new ContractServer(store))
                 .build().start();
     }
