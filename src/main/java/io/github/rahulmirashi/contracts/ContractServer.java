@@ -13,8 +13,27 @@ import java.net.InetSocketAddress;
 public final class ContractServer extends ContractServiceGrpc.ContractServiceImplBase {
     private final ContractStore store;
 
-    private ContractServer(ContractStore store) {
+    private final GeminiClient gemini;
+
+    private ContractServer(ContractStore store, GeminiClient gemini) {
         this.store = store;
+        this.gemini = gemini;
+    }
+
+    @Override
+    public void extractTerms(PdfRequest request, StreamObserver<ContractDraft> observer) {
+        if (gemini == null) {
+            observer.onError(Status.FAILED_PRECONDITION.withDescription("Configure GEMINI_API_KEY on the server.")
+                    .asRuntimeException());
+            return;
+        }
+        try {
+            var document = PdfIngestor.extract(request.getPdf());
+            observer.onNext(DraftMapper.map(document, gemini.extract(document), gemini.model));
+            observer.onCompleted();
+        } catch (StatusRuntimeException error) {
+            observer.onError(error);
+        }
     }
 
     @Override
@@ -94,16 +113,22 @@ public final class ContractServer extends ContractServiceGrpc.ContractServiceImp
     }
 
     static Server start(int port, ContractStore store) throws IOException {
+        return start(port, store, null);
+    }
+
+    static Server start(int port, ContractStore store, GeminiClient gemini) throws IOException {
         return NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", port))
                 .maxInboundMessageSize(PdfIngestor.MAX_BYTES + 1024)
-                .addService(new ContractServer(store))
+                .addService(new ContractServer(store, gemini))
                 .build().start();
     }
 
     public static void main(String[] args) throws IOException, InterruptedException, SQLException {
         var store = ContractStore.fromEnvironment();
         System.out.println(store == null ? "Storage disabled" : "PostgreSQL storage enabled");
-        Server server = start(PORT, store);
+        var gemini = GeminiClient.fromEnvironment();
+        System.out.println(gemini == null ? "Gemini disabled" : "Gemini extraction enabled");
+        Server server = start(PORT, store, gemini);
         Runtime.getRuntime().addShutdownHook(new Thread(server::shutdown));
         System.out.println("ContractService listening on 127.0.0.1:" + server.getPort());
         server.awaitTermination();

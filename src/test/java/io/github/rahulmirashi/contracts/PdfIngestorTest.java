@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PdfIngestorTest {
-    private static ByteString pdf(boolean encrypted, String... pages) throws IOException {
+    static ByteString pdf(boolean encrypted, String... pages) throws IOException {
         try (var doc = new PDDocument()) {
             var font = new PDType1Font(Standard14Fonts.FontName.HELVETICA);
             for (var line : pages) {

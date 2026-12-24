@@ -9,6 +9,8 @@ option java_outer_classname = "ContractsProto";
 service ContractService {
   // Extract page text for review without creating or changing any contract.
   rpc IngestPdf(PdfRequest) returns (ExtractedDocument);
+  // Explicitly sends page text to Gemini. Never saves or approves the draft.
+  rpc ExtractTerms(PdfRequest) returns (ContractDraft);
   rpc CreateContract(ContractTerms) returns (StoredContract);
   rpc GetContract(ContractKey) returns (StoredContract);
   rpc ReviseContract(RevisionRequest) returns (StoredContract);
@@ -98,4 +100,17 @@ message ExtractedDocument {
 message ExtractedPage {
   int32 page_number = 1; // One-based source page, including empty pages.
   string text = 2;
+}
+
+message ContractDraft {
+  ContractTerms proposed_terms = 1;
+  repeated FieldEvidence evidence = 2;
+  ValidationResult validation = 3;
+  string model = 4;
+}
+
+message FieldEvidence {
+  string field = 1;
+  int32 page_number = 2;
+  string quote = 3;
 }
