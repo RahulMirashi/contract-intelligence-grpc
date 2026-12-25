@@ -65,7 +65,7 @@ final class GeminiClient {
     }
 
     // Share one time budget across attempts. Never replay a timeout or a quota failure.
-    private HttpResponse<String> send(String payload) throws IOException, InterruptedException {
+    private HttpResponse<String> send(String payload, ExtractionAudit audit) throws IOException, InterruptedException {
         var context = io.grpc.Context.current();
         long budget = Duration.ofSeconds(120).toNanos();
         if (context.getDeadline() != null) {
@@ -79,7 +79,23 @@ final class GeminiClient {
             var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofNanos(remaining))
                     .header("Content-Type", "application/json").header("x-goog-api-key", key)
                     .POST(HttpRequest.BodyPublishers.ofString(payload)).build();
-            var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            long start = System.nanoTime();
+            HttpResponse<String> response;
+            try {
+                response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            } catch (IOException | InterruptedException error) {
+                audit.attempts.add(new ExtractionAudit.Attempt(start, null));
+                throw error;
+            }
+            var metrics = new ExtractionAudit.Attempt(start, response.statusCode());
+            audit.attempts.add(metrics);
+            if (response.statusCode() != 200) {
+                try {
+                    metrics.usage(JSON.fromJson(response.body(), JsonObject.class));
+                } catch (JsonParseException ignored) {
+                    // Error pages may be plain text. Preserve the HTTP status.
+                }
+            }
             if (response.statusCode() != 503 || attempt >= 2) return response;
 
             long seconds = 1L << attempt;
@@ -94,9 +110,9 @@ final class GeminiClient {
         }
     }
 
-    JsonObject extract(ExtractedDocument document) {
+    JsonObject extract(ExtractedDocument document, ExtractionAudit audit) {
         try {
-            var response = send(body(document));
+            var response = send(body(document), audit);
             if (response.statusCode() != 200) {
                 var status = switch (response.statusCode()) {
                     case 429 -> Status.RESOURCE_EXHAUSTED;
@@ -107,7 +123,7 @@ final class GeminiClient {
                 throw status.withDescription("Gemini request failed (HTTP " + response.statusCode() + ").")
                         .asRuntimeException();
             }
-            return parse(response.body());
+            return parse(response.body(), audit.attempts.get(audit.attempts.size() - 1));
         } catch (HttpTimeoutException e) {
             throw Status.DEADLINE_EXCEEDED.withDescription("Gemini timed out.").asRuntimeException();
         } catch (IOException e) {
@@ -118,9 +134,10 @@ final class GeminiClient {
         }
     }
 
-    private static JsonObject parse(String body) {
+    private static JsonObject parse(String body, ExtractionAudit.Attempt metrics) {
         try {
             var root = JSON.fromJson(body, JsonObject.class);
+            metrics.usage(root);
             var candidate = root.getAsJsonArray("candidates").get(0).getAsJsonObject();
             if (!"STOP".equals(candidate.get("finishReason").getAsString())) throw new IllegalStateException();
             var text = new StringBuilder();

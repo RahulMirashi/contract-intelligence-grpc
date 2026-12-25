@@ -37,6 +37,54 @@ final class ContractStore {
         }
     }
 
+    void recordExtraction(ExtractionAudit audit) throws SQLException {
+        long elapsed = audit.elapsedMillis();
+        transaction(c -> {
+            try (var s = c.prepareStatement("""
+                    INSERT INTO contracts.extraction_audit
+                      (extraction_id, started_at, model, latency_ms, attempt_count, outcome, grpc_code,
+                       evidence_count, violation_count, input_usd_per_million, output_usd_per_million)
+                    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, r.input_usd_per_million, r.output_usd_per_million
+                    FROM (VALUES (1)) AS seed(n)
+                    LEFT JOIN contracts.ai_reference_rates r ON r.model = ?
+                    """)) {
+                s.setObject(1, audit.id);
+                s.setObject(2, audit.started);
+                s.setString(3, audit.model);
+                s.setLong(4, elapsed);
+                s.setInt(5, audit.attempts.size());
+                s.setString(6, audit.outcome);
+                s.setString(7, audit.code.name());
+                s.setObject(8, audit.evidence);
+                s.setObject(9, audit.violations);
+                s.setString(10, audit.model);
+                s.executeUpdate();
+            }
+            try (var s = c.prepareStatement("""
+                    INSERT INTO contracts.gemini_attempts
+                      (extraction_id, attempt_no, latency_ms, http_status, prompt_tokens,
+                       candidate_tokens, thinking_tokens, cached_tokens, total_tokens)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """)) {
+                int index = 0;
+                for (var attempt : audit.attempts) {
+                    s.setObject(1, audit.id);
+                    s.setInt(2, ++index);
+                    s.setLong(3, attempt.latency);
+                    s.setObject(4, attempt.status);
+                    s.setObject(5, attempt.prompt);
+                    s.setObject(6, attempt.candidates);
+                    s.setObject(7, attempt.thinking);
+                    s.setObject(8, attempt.cached);
+                    s.setObject(9, attempt.total);
+                    s.addBatch();
+                }
+                s.executeBatch();
+            }
+            return null;
+        });
+    }
+
     StoredContract create(ContractTerms terms) throws SQLException {
         return insert(UUID.randomUUID(), 0, terms);
     }
@@ -164,11 +212,11 @@ final class ContractStore {
         }
     }
 
-    private interface Write {
-        StoredContract run(Connection connection) throws SQLException;
+    private interface Write<T> {
+        T run(Connection connection) throws SQLException;
     }
 
-    private StoredContract transaction(Write write) throws SQLException {
+    private <T> T transaction(Write<T> write) throws SQLException {
         try (var c = db.getConnection()) {
             c.setAutoCommit(false);
             try {

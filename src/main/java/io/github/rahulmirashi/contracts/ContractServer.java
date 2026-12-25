@@ -22,17 +22,37 @@ public final class ContractServer extends ContractServiceGrpc.ContractServiceImp
 
     @Override
     public void extractTerms(PdfRequest request, StreamObserver<ContractDraft> observer) {
-        if (gemini == null) {
-            observer.onError(Status.FAILED_PRECONDITION.withDescription("Configure GEMINI_API_KEY on the server.")
-                    .asRuntimeException());
-            return;
-        }
         try {
-            var document = PdfIngestor.extract(request.getPdf());
-            observer.onNext(DraftMapper.map(document, gemini.extract(document), gemini.model));
+            observer.onNext(extract(request));
             observer.onCompleted();
         } catch (StatusRuntimeException error) {
             observer.onError(error);
+        }
+    }
+
+    private ContractDraft extract(PdfRequest request) {
+        var audit = new ExtractionAudit(gemini == null ? null : gemini.model);
+        try {
+            if (gemini == null) {
+                throw Status.FAILED_PRECONDITION.withDescription("Configure GEMINI_API_KEY on the server.")
+                        .asRuntimeException();
+            }
+            var document = PdfIngestor.extract(request.getPdf());
+            var draft = DraftMapper.map(document, gemini.extract(document, audit), gemini.model);
+            audit.completed(draft);
+            return draft;
+        } catch (StatusRuntimeException error) {
+            audit.code = error.getStatus().getCode();
+            throw error;
+        } finally {
+            if (store != null) {
+                try {
+                    store.recordExtraction(audit);
+                } catch (SQLException error) {
+                    // Retrying extraction on a logging failure could consume quota twice.
+                    System.err.println("Extraction audit write failed for " + audit.id);
+                }
+            }
         }
     }
 

@@ -2,7 +2,8 @@
 
 A Java service that checks proposed commercial terms before a person reviews them.
 It validates structured inputs and estimates the partner and platform shares of revenue.
-It supports optional PostgreSQL history for synthetic examples and opt-in Gemini extraction.
+It can extract draft terms from synthetic PDFs with Gemini and cite their source pages.
+With PostgreSQL enabled, it records contract history and [audits each extraction](#ai-usage-and-extraction-audit).
 
 ## Run locally
 
@@ -158,6 +159,93 @@ It defaults to Gemini 3.5 Flash with LOW thinking. Use `-Model gemini-3.8-flash`
 to compare models, `-LowThinking:$false` for provider defaults or `-JsonOnly`
 to omit the schema.
 
+## AI usage and extraction audit
+
+Start the local PostgreSQL helper **in the server terminal** before starting
+`ContractServer`. The server applies the [schema](src/main/resources/db/schema.sql)
+at startup. Without `CONTRACT_DB_URL`, extraction still works and no audit is saved.
+The direct PowerShell probe bypasses the service and its audit.
+
+For an offline check with a simulated Gemini provider and real local PostgreSQL,
+use these commands from PowerShell 7. The test writes synthetic audit rows.
+
+```powershell
+./scripts/database.ps1
+$env:CONTRACT_DB_TEST = 'true'
+mvn clean verify
+```
+
+With those settings, the optional live test above also logs its synthetic request.
+Only run it if you want to use Gemini quota. Stop the local database with
+`./scripts/database.ps1 stop` after stopping the server.
+
+Each `ExtractTerms` call writes one row to `contracts.extraction_audit` and one
+row per outbound request to `contracts.gemini_attempts` in a single transaction.
+The extraction UUID links the rows. The audit excludes document text, PDF bytes,
+prompts, raw replies, quotes, credentials and error messages. It records counts
+of accepted evidence and validation issues. A valid draft still needs human review.
+
+- `VALID` means the draft passed local validation. `NEEDS_REVIEW` means the RPC
+  returned a draft with validation issues. `FAILED` includes the gRPC error code.
+- Extraction latency includes PDF processing, requests, retry delays and validation.
+  It excludes the database write. Attempt latency measures the HTTP call only.
+  A missing HTTP status means no response was received.
+- Token totals sum reported [Gemini usage metadata](https://ai.google.dev/api/generate-content).
+  Compare `attempts_with_totals` with `attempt_count` to spot partial reporting.
+  Cached tokens are already part of the prompt. Missing usage metadata stays null.
+  Within a reported usage object, omitted thinking and cached counts default to zero.
+- The free-tier estimate assumes zero USD and does not check billing or quota.
+  For an optional cost comparison, populate `contracts.ai_reference_rates` with
+  the exact model ID and verified input and output USD rates per million tokens.
+  Each extraction saves the rates in effect at write time. The comparison uses
+  prompt tokens at the input rate and candidate plus thinking tokens at the output
+  rate. It stays null for missing rates, incomplete counts or cached input.
+  Requests rejected before dispatch cost zero. No rates are preloaded.
+- A database write failure emits a warning with the extraction UUID. The service
+  preserves the extraction result and does not repeat the Gemini call. There is
+  no recovery queue for missed writes.
+
+Inspect recent extractions in PostgreSQL with this query.
+
+```sql
+SELECT started_at, extraction_id, model, outcome, grpc_code, latency_ms,
+       attempt_count, retries, attempts_with_totals, prompt_tokens,
+       candidate_tokens, thinking_tokens, cached_tokens, total_tokens,
+       estimated_free_tier_usd, estimated_reference_usd
+FROM contracts.extraction_usage
+ORDER BY started_at DESC
+LIMIT 20;
+```
+
+### Verify a live extraction
+
+The integration tests use model names beginning with `gemini-test-` for simulated
+audit rows. To inspect the latest extraction using the default model, join its
+summary to the individual HTTP attempts. Read the extraction latency and retry
+count once per extraction, even when the query returns several attempts.
+
+```sql
+WITH latest AS (
+    SELECT * FROM contracts.extraction_usage
+    WHERE model = 'gemini-3.5-flash'
+    ORDER BY started_at DESC
+    LIMIT 1
+)
+SELECT u.started_at, u.outcome, u.evidence_count, u.violation_count,
+       u.latency_ms AS extraction_ms, u.retries, u.estimated_free_tier_usd,
+       g.attempt_no, g.http_status, g.latency_ms AS http_ms,
+       g.prompt_tokens, g.candidate_tokens, g.thinking_tokens, g.total_tokens
+FROM latest u
+LEFT JOIN contracts.gemini_attempts g USING (extraction_id)
+ORDER BY g.attempt_no;
+```
+
+In one live run against the synthetic PDF, Gemini 3.5 Flash returned HTTP 200 on
+the first attempt. PostgreSQL recorded 184 prompt tokens and 169 candidate tokens
+(353 total), six accepted citations and zero validation issues. The HTTP call took
+27,260 ms of the 27,406 ms extraction. The free-tier estimate was USD 0.00.
+Timing and token counts vary between runs.
+
 ## Payment estimates
 
 `CalculatePayment` takes validated contract terms and eligible revenue for one period.
@@ -241,10 +329,12 @@ ORDER BY v.contract_id, v.version;
 
 - [ContractServer](src/main/java/io/github/rahulmirashi/contracts/ContractServer.java) handles transport.
 - [TermsValidator](src/main/java/io/github/rahulmirashi/contracts/TermsValidator.java) applies deterministic rules.
+- [ExtractionAudit](src/main/java/io/github/rahulmirashi/contracts/ExtractionAudit.java) collects per-request metrics.
+- [ContractStore](src/main/java/io/github/rahulmirashi/contracts/ContractStore.java) writes the audit and its attempts together.
 - [DemoClient](src/main/java/io/github/rahulmirashi/contracts/DemoClient.java) uses a generated blocking stub.
 - [ContractServiceTest](src/test/java/io/github/rahulmirashi/contracts/ContractServiceTest.java) covers field rules and the network round trip.
 
 ## Next milestones
 
-1. Track model usage and audit extraction decisions.
-2. Add a review interface, containerised local setup and continuous integration.
+1. Build a React and TypeScript dashboard for contract review and AI usage.
+2. Add Docker and GitHub Actions.
