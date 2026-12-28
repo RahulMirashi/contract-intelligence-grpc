@@ -7,6 +7,32 @@ With PostgreSQL enabled, it records contract history and [audits each extraction
 
 ![ContractIQ dashboard showing twelve fictional contracts and illustrative AI usage](docs/dashboard.png)
 
+## Run locally with Docker Compose
+
+With Docker Desktop running Linux containers and PowerShell 7, run these
+commands from the project root. The first build downloads the Java, Node.js
+and PostgreSQL images and runs the Java tests that require no credentials.
+
+```powershell
+./scripts/compose.ps1
+./scripts/compose.ps1 status
+```
+
+Open [the Docker demo](http://127.0.0.1:5180/?demo) to explore the fictional
+contracts or [the Docker workspace](http://127.0.0.1:5180/) to save synthetic
+contracts in the containerised database. The native dashboard uses port 5173.
+Compose publishes only port 5180 on the host loopback interface. PostgreSQL
+and gRPC have no published ports. The containers receive no Gemini key.
+
+The helper generates a password in the ignored `private/compose.password` file.
+Keep this file with the local database volume. Stop the containers with
+`./scripts/compose.ps1 stop`. The named volume retains your saved contracts.
+The container database is independent of the native PostgreSQL cluster.
+
+For other shells, set `CONTRACTIQ_DB_PASSWORD` to a persistent local secret
+and run `docker compose up --build -d`. Use the same variable for subsequent
+Compose commands. Do not expose this unauthenticated workspace publicly.
+
 ## React and TypeScript dashboard
 
 The [dashboard](dashboard/src/main.tsx) runs locally on a trusted workstation
@@ -447,6 +473,16 @@ ORDER BY v.contract_id, v.version;
 - [DemoClient](src/main/java/io/github/rahulmirashi/contracts/DemoClient.java) uses a generated blocking stub.
 - [ContractServiceTest](src/test/java/io/github/rahulmirashi/contracts/ContractServiceTest.java) covers field rules and the network round trip.
 
+## Continuous integration
+
+The [verification workflow](.github/workflows/verify.yml) runs on pushes to
+main, pull requests and manual dispatch. It checks the Java service against
+PostgreSQL 17, builds the React frontend and Java runtime in Docker, and runs
+Chrome tests against the Compose stack with synthetic contract writes enabled.
+Live Gemini tests stay off. The workflow only tests the application and has
+read-only repository permissions.
+
 ## Next milestones
 
-Add Docker and GitHub Actions for repeatable builds and automated checks.
+Prepare a restricted public demonstration with isolated data and abuse controls
+before deploying the application for external visitors.

@@ -1,0 +1,61 @@
+name: Verify ContractIQ
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: contractiq
+          POSTGRES_DB: test_contracts
+          POSTGRES_PASSWORD: local-ci-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U contractiq -d test_contracts"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Test Java and PostgreSQL and generate the synthetic PDF
+        env:
+          CONTRACT_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports['5432'] }}/test_contracts
+          CONTRACT_DB_USER: contractiq
+          CONTRACT_DB_PASSWORD: local-ci-only
+          CONTRACT_DB_TEST: 'true'
+        run: mvn -B -ntp clean verify
+      - name: Install browser test dependencies
+        run: npm ci
+        working-directory: dashboard
+      - name: Build and verify the full stack
+        env:
+          DASHBOARD_CONTAINER: 'true'
+          DASHBOARD_DB_TEST: 'true'
+        run: |
+          export CONTRACTIQ_DB_PASSWORD="$(openssl rand -hex 32)"
+          trap 'docker compose down --volumes' EXIT
+          docker compose up --build --detach --wait
+          curl --retry 20 --retry-all-errors --retry-delay 2 --fail --silent --show-error -X POST -H "X-Dashboard: 1" http://127.0.0.1:5180/api/workspace -o /dev/null
+          npm --prefix dashboard test

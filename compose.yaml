@@ -1,0 +1,28 @@
+name: contractiq
+services:
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: contracts
+      POSTGRES_USER: contractiq
+      POSTGRES_PASSWORD: ${CONTRACTIQ_DB_PASSWORD:?Set a local database password}
+    volumes:
+      - contracts:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "contractiq", "-d", "contracts"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  dashboard:
+    build: .
+    ports:
+      - "127.0.0.1:5180:5180"
+    environment:
+      CONTRACT_DB_URL: jdbc:postgresql://database:5432/contracts
+      CONTRACT_DB_USER: contractiq
+      CONTRACT_DB_PASSWORD: ${CONTRACTIQ_DB_PASSWORD:?Set a local database password}
+    depends_on:
+      database:
+        condition: service_healthy
+volumes:
+  contracts:

@@ -22,7 +22,10 @@ import java.util.concurrent.TimeUnit;
 // Same-origin adapter for a single trusted local workstation.
 public final class DashboardServer {
     private static final Path DIST = Path.of("dashboard", "dist");
-    private static final String HOST = "127.0.0.1:5173";
+    // Compose publishes HTTP to loopback only. gRPC always stays inside the process host.
+    private static final boolean CONTAINER = Boolean.getBoolean("dashboard.container");
+    private static final int WEB_PORT = CONTAINER ? 5180 : 5173;
+    private static final String HOST = "127.0.0.1:" + WEB_PORT;
     private final ContractServiceGrpc.ContractServiceBlockingStub client;
     private final ContractStore store;
     private final String model;
@@ -39,7 +42,7 @@ public final class DashboardServer {
         }
         var store = ContractStore.fromEnvironment();
         var gemini = GeminiClient.fromEnvironment();
-        var web = HttpServer.create(new InetSocketAddress("127.0.0.1", 5173), 0);
+        var web = HttpServer.create(new InetSocketAddress(CONTAINER ? "0.0.0.0" : "127.0.0.1", WEB_PORT), 0);
         var grpc = ContractServer.start(ContractServer.PORT, store, gemini);
         var channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.getPort()).usePlaintext()
                 .maxInboundMessageSize(16 * 1024 * 1024).build();
