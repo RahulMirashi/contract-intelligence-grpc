@@ -28,6 +28,11 @@ final class PublicDemoServer {
     private static final String MODE_MARKER = "<meta name=\"contractiq-mode\" content=\"local\"";
     private static final String VALIDATE = "/api/validate";
     private static final String PAYMENT = "/api/payment";
+    private static final String STARTUP_PAYMENT = """
+            {"terms":{"partnerName":"Example Music","revenueShareBps":6500,"currency":"USD",
+             "startDate":"2026-01-01","endDate":"2026-12-31","paymentFrequency":"PAYMENT_FREQUENCY_MONTHLY"},
+             "eligibleRevenue":"0.00"}
+            """;
     private final ContractServiceGrpc.ContractServiceBlockingStub client;
     private final URI origin;
     private final byte[] index;
@@ -63,9 +68,11 @@ final class PublicDemoServer {
         var channel = ManagedChannelBuilder.forAddress("127.0.0.1", grpc.getPort()).usePlaintext().build();
         var workers = new ThreadPoolExecutor(6, 6, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(24));
         try {
-            var web = HttpServer.create(new InetSocketAddress(container ? "0.0.0.0" : "127.0.0.1", port), 32);
             var app = new PublicDemoServer(ContractServiceGrpc.newBlockingStub(channel), origin, index,
                     new RequestBudget());
+            // Initialize JSON handling, loopback gRPC, validation and decimal arithmetic before serving traffic.
+            app.call(PAYMENT, STARTUP_PAYMENT.getBytes(StandardCharsets.UTF_8), 35);
+            var web = HttpServer.create(new InetSocketAddress(container ? "0.0.0.0" : "127.0.0.1", port), 32);
             web.createContext("/", app::handle);
             web.setExecutor(workers);
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -160,11 +167,7 @@ final class PublicDemoServer {
 
         String json;
         try {
-            var rpc = client.withDeadlineAfter(2, TimeUnit.SECONDS);
-            Message result = VALIDATE.equals(path)
-                    ? rpc.validateTerms(DashboardServer.parse(bytes, ContractTerms.newBuilder()).build())
-                    : rpc.calculatePayment(DashboardServer.parse(bytes, PaymentRequest.newBuilder()).build());
-            json = JsonFormat.printer().includingDefaultValueFields().print(result);
+            json = call(path, bytes, 2);
         } catch (StatusRuntimeException e) {
             if (e.getStatus().getCode() == Status.Code.INVALID_ARGUMENT) {
                 reject(exchange, 400, e.getStatus().getDescription());
@@ -177,6 +180,18 @@ final class PublicDemoServer {
             return;
         }
         DashboardServer.send(exchange, 200, "application/json", json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private String call(String path, byte[] bytes, int deadlineSeconds) throws IOException {
+        Message result;
+        if (VALIDATE.equals(path)) {
+            var terms = DashboardServer.parse(bytes, ContractTerms.newBuilder()).build();
+            result = client.withDeadlineAfter(deadlineSeconds, TimeUnit.SECONDS).validateTerms(terms);
+        } else {
+            var payment = DashboardServer.parse(bytes, PaymentRequest.newBuilder()).build();
+            result = client.withDeadlineAfter(deadlineSeconds, TimeUnit.SECONDS).calculatePayment(payment);
+        }
+        return JsonFormat.printer().includingDefaultValueFields().print(result);
     }
 
     private static void reject(HttpExchange exchange, int status, String message) throws IOException {

@@ -7,6 +7,8 @@ services:
     environment:
       CONTRACTIQ_MODE: public-demo
       CONTRACTIQ_PUBLIC_ORIGIN: http://127.0.0.1:5181
+    cpus: 0.1
+    mem_limit: 512m
     read_only: true
     cap_drop: [ALL]
     security_opt:

@@ -65,5 +65,5 @@ jobs:
         run: |
           trap 'docker compose -f compose.demo.yaml down' EXIT
           docker compose -f compose.demo.yaml up --build --detach --wait
-          curl --retry 20 --retry-all-errors --retry-delay 2 --fail --silent --show-error http://127.0.0.1:5181/ -o /dev/null
+          curl --retry 30 --retry-all-errors --retry-delay 2 --fail --silent --show-error http://127.0.0.1:5181/ -o /dev/null
           npm --prefix dashboard test -- demo.spec.ts

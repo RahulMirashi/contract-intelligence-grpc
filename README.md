@@ -107,6 +107,17 @@ the canonical URL and blocked routes through the ingress before sharing the link
 The rate limit is per instance and shared among visitors. Volumetric traffic controls
 depend on the hosting ingress.
 
+The preview uses the same CPU and memory limits as a Render Free web service.
+The server runs a zero-revenue synthetic payment through the Java gRPC service
+before opening the HTTP port. This initializes JSON handling, validation and
+decimal arithmetic before the first visitor arrives. [Render compute plans](https://render.com/docs/compute-plans#web-service-plans)
+
+For Render, use one Free web service with the Docker runtime, the `main` branch,
+and the root `Dockerfile`. Set `CONTRACTIQ_PUBLIC_ORIGIN` to the service's
+assigned `https://…onrender.com` URL and use `/` for the HTTP health check.
+Render supplies `PORT`, terminates TLS and redirects HTTP to HTTPS. Free services
+can spin down after inactivity. [Render web services](https://render.com/docs/web-services)
+
 Run the public browser check with the preview running. It covers the sample flow,
 including live Java validation and payment, plus a reload that resets changes.
 
