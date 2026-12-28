@@ -9,8 +9,10 @@ import type {
   Workspace,
 } from "./api";
 
-// Fixed for the lifetime of this page. Switching workspaces requires a navigation.
-export const demo = new URLSearchParams(location.search).has("demo");
+export const publicDemo =
+  document.querySelector<HTMLMetaElement>('meta[name="contractiq-mode"]')
+    ?.content === "public-demo";
+export const demo = publicDemo || new URLSearchParams(location.search).has("demo");
 const day = 86400000;
 const now = Date.now();
 const ago = (days: number) => new Date(now - days * day).toISOString();

@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit;
 
 // Same-origin adapter for a single trusted local workstation.
 public final class DashboardServer {
-    private static final Path DIST = Path.of("dashboard", "dist");
+    static final Path DIST = Path.of("dashboard", "dist");
     // Compose publishes HTTP to loopback only. gRPC always stays inside the process host.
     private static final boolean CONTAINER = Boolean.getBoolean("dashboard.container");
     private static final int WEB_PORT = CONTAINER ? 5180 : 5173;
@@ -40,6 +40,14 @@ public final class DashboardServer {
         if (!Files.isRegularFile(DIST.resolve("index.html"))) {
             throw new IllegalStateException("Build the UI with npm --prefix dashboard run build first.");
         }
+        switch (System.getenv().getOrDefault("CONTRACTIQ_MODE", "local")) {
+            case "public-demo" -> PublicDemoServer.run(CONTAINER, WEB_PORT);
+            case "local" -> runLocal();
+            default -> throw new IllegalArgumentException("CONTRACTIQ_MODE must be local or public-demo.");
+        }
+    }
+
+    private static void runLocal() throws Exception {
         var store = ContractStore.fromEnvironment();
         var gemini = GeminiClient.fromEnvironment();
         var web = HttpServer.create(new InetSocketAddress(CONTAINER ? "0.0.0.0" : "127.0.0.1", WEB_PORT), 0);
@@ -70,26 +78,10 @@ public final class DashboardServer {
                 exchange.sendResponseHeaders(403, -1);
                 return;
             }
-            var out = exchange.getResponseHeaders();
-            out.set("Cache-Control", "no-store");
-            out.set("X-Content-Type-Options", "nosniff");
-            out.set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'");
+            setPageHeaders(exchange);
             String path = exchange.getRequestURI().getPath();
             if ("GET".equals(exchange.getRequestMethod())) {
-                String file = path.equals("/") ? "index.html" : path.substring(1);
-                if (!(file.equals("index.html") || file.matches("assets/[a-zA-Z0-9._-]+[.](css|js|woff2)"))
-                        || !Files.isRegularFile(DIST.resolve(file))) {
-                    exchange.sendResponseHeaders(404, -1);
-                    return;
-                }
-                out.set("Content-Type", switch (file.substring(file.lastIndexOf('.') + 1)) {
-                    case "css" -> "text/css";
-                    case "js" -> "text/javascript";
-                    case "woff2" -> "font/woff2";
-                    default -> "text/html; charset=utf-8";
-                });
-                exchange.sendResponseHeaders(200, Files.size(DIST.resolve(file)));
-                Files.copy(DIST.resolve(file), exchange.getResponseBody());
+                serveStatic(exchange, path);
                 return;
             }
             if (!"POST".equals(exchange.getRequestMethod()) || !"1".equals(headers.getFirst("X-Dashboard"))) {
@@ -114,11 +106,44 @@ public final class DashboardServer {
                 status = 400;
                 body = "Invalid request or file too large.";
             }
-            byte[] data = body.getBytes(StandardCharsets.UTF_8);
-            out.set("Content-Type", status == 200 ? "application/json" : "text/plain; charset=utf-8");
-            exchange.sendResponseHeaders(status, data.length);
-            exchange.getResponseBody().write(data);
+            send(exchange, status, status == 200 ? "application/json" : "text/plain; charset=utf-8",
+                    body.getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    static void setPageHeaders(HttpExchange exchange) {
+        var headers = exchange.getResponseHeaders();
+        headers.set("Cache-Control", "no-store");
+        headers.set("X-Content-Type-Options", "nosniff");
+        headers.set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+    }
+
+    static void serveStatic(HttpExchange exchange, String path) throws IOException {
+        if (path == null || !path.startsWith("/")) {
+            exchange.sendResponseHeaders(404, -1);
+            return;
+        }
+        String file = path.equals("/") ? "index.html" : path.substring(1);
+        if (!(file.equals("index.html") || file.matches("assets/[a-zA-Z0-9._-]+[.](css|js|woff2)"))
+                || !Files.isRegularFile(DIST.resolve(file))) {
+            exchange.sendResponseHeaders(404, -1);
+            return;
+        }
+        Path asset = DIST.resolve(file);
+        exchange.getResponseHeaders().set("Content-Type", switch (file.substring(file.lastIndexOf('.') + 1)) {
+            case "css" -> "text/css";
+            case "js" -> "text/javascript";
+            case "woff2" -> "font/woff2";
+            default -> "text/html; charset=utf-8";
+        });
+        exchange.sendResponseHeaders(200, Files.size(asset));
+        Files.copy(asset, exchange.getResponseBody());
+    }
+
+    static void send(HttpExchange exchange, int status, String type, byte[] data) throws IOException {
+        exchange.getResponseHeaders().set("Content-Type", type);
+        exchange.sendResponseHeaders(status, data.length);
+        exchange.getResponseBody().write(data);
     }
 
     String api(String path, byte[] bytes) throws IOException, SQLException {
@@ -147,7 +172,7 @@ public final class DashboardServer {
         return PdfRequest.newBuilder().setPdf(ByteString.copyFrom(bytes)).build();
     }
 
-    private static <T extends Message.Builder> T parse(byte[] bytes, T builder) throws IOException {
+    static <T extends Message.Builder> T parse(byte[] bytes, T builder) throws IOException {
         JsonFormat.parser().merge(new String(bytes, StandardCharsets.UTF_8), builder);
         return builder;
     }

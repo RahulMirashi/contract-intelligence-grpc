@@ -59,3 +59,11 @@ jobs:
           docker compose up --build --detach --wait
           curl --retry 20 --retry-all-errors --retry-delay 2 --fail --silent --show-error -X POST -H "X-Dashboard: 1" http://127.0.0.1:5180/api/workspace -o /dev/null
           npm --prefix dashboard test
+      - name: Verify the isolated public demo container
+        env:
+          DASHBOARD_PUBLIC_DEMO: 'true'
+        run: |
+          trap 'docker compose -f compose.demo.yaml down' EXIT
+          docker compose -f compose.demo.yaml up --build --detach --wait
+          curl --retry 20 --retry-all-errors --retry-delay 2 --fail --silent --show-error http://127.0.0.1:5181/ -o /dev/null
+          npm --prefix dashboard test -- demo.spec.ts

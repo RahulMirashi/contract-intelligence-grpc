@@ -1,4 +1,4 @@
-import { demo } from "./demo";
+import { demo, publicDemo } from "./demo";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -507,9 +507,11 @@ function App() {
             })}
           </nav>
           {demo ? (
-            <a className="switch" href="/">
-              Exit demo <ArrowUpRight />
-            </a>
+            !publicDemo && (
+              <a className="switch" href="/">
+                Exit demo <ArrowUpRight />
+              </a>
+            )
           ) : (
             <div className="connection">
               <Database />
@@ -532,7 +534,8 @@ function App() {
               <Sparkles />
               Demo workspace
             </span>{" "}
-            Fictional data · Reload to reset changes.
+            {publicDemo ? "Use fictional terms only" : "Fictional data"} · Reload
+            to reset changes.
           </div>
         )}
         <div className="row heading">

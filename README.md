@@ -71,9 +71,54 @@ needed for the demo. The Java service must be running for validation and payment
 
 The demo uses illustrative extraction results and usage figures. Edits live only
 in this tab's memory. The browser sends the terms to the local Java validator
-and payment calculator. It skips PDF uploads, Gemini calls and database access
-in this mode. This UI switch provides no access control over the server's other
-endpoints. Keep the application local.
+and payment calculator. For an external audience, use the separate public demo
+mode below to restrict the server as well as the UI.
+
+## Public recruiter sandbox
+
+Step 8.3 adds a separate startup mode for the public demo. Preview the same mode
+locally at [127.0.0.1:5181](http://127.0.0.1:5181/) with Docker Compose.
+
+```powershell
+docker compose -f compose.demo.yaml up --build --detach --wait
+```
+
+The home page opens the fictional workspace directly. Recruiters can inspect
+version history, highlight evidence in a sample draft, save and review changes in
+their tab, and compute a payment split. The extraction result and usage figures are
+illustrative. Reloading resets the workspace. Use fictional terms only.
+
+| Surface | Public demo behavior |
+| --- | --- |
+| HTTP | Serves the built dashboard and accepts JSON POSTs only at `/api/validate` and `/api/payment`. Workspace reads, writes, PDF uploads and extraction are unavailable. |
+| Java gRPC | Registers only validation and BigDecimal payment calculation on an ephemeral loopback port. |
+| Dependencies | Starts without opening a database or initializing Gemini. The preview runs one container with a read-only filesystem and no credentials. |
+| Request limits | Limits API bodies to 4 KiB, bounds HTTP headers, connections, worker queue and I/O time, and sets a two-second gRPC deadline. An instance shares a burst of 60 API requests and recovers five per second. Excess requests receive HTTP 429 with `Retry-After`. |
+| Browser checks | Requires the configured Host, verifies Origin when present and requires the `X-Dashboard` header on API calls. The header is public. The server ignores forwarded Host and Origin headers. |
+
+The public mode needs no paid services or API quota. To prepare a hosted instance
+in Step 8.4, set `CONTRACTIQ_PUBLIC_ORIGIN` to its exact HTTPS origin, with no
+trailing slash. The Docker image defaults to `CONTRACTIQ_MODE=public-demo` and
+requires this origin at startup. The local Compose stack selects `local` explicitly.
+The public container listens on `PORT` if set, or port 5180 otherwise. Put it behind
+the hosting provider's HTTPS ingress, preserve the public `Host` header, and route
+only the HTTP listener. Do not attach PostgreSQL or provide a Gemini key. Verify
+the canonical URL and blocked routes through the ingress before sharing the link.
+The rate limit is per instance and shared among visitors. Volumetric traffic controls
+depend on the hosting ingress.
+
+Run the public browser check with the preview running. It covers the sample flow,
+including live Java validation and payment, plus a reload that resets changes.
+
+```powershell
+$env:DASHBOARD_PUBLIC_DEMO = 'true'
+try {
+    npm.cmd --prefix dashboard test -- demo.spec.ts
+} finally {
+    Remove-Item Env:DASHBOARD_PUBLIC_DEMO -ErrorAction SilentlyContinue
+}
+docker compose -f compose.demo.yaml down
+```
 
 ### How it works
 
@@ -479,10 +524,11 @@ The [verification workflow](.github/workflows/verify.yml) runs on pushes to
 main, pull requests and manual dispatch. It checks the Java service against
 PostgreSQL 17, builds the React frontend and Java runtime in Docker, and runs
 Chrome tests against the Compose stack with synthetic contract writes enabled.
+It also runs the recruiter flow against the isolated public demo container.
 Live Gemini tests stay off. The workflow only tests the application and has
 read-only repository permissions.
 
 ## Next milestones
 
-Prepare a restricted public demonstration with isolated data and abuse controls
-before deploying the application for external visitors.
+Deploy the restricted recruiter demo on a free tier and verify its HTTPS ingress.
+Then add a bounded AI reviewer and prepare the portfolio and CV presentation.

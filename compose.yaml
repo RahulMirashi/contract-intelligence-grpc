@@ -18,6 +18,7 @@ services:
     ports:
       - "127.0.0.1:5180:5180"
     environment:
+      CONTRACTIQ_MODE: local
       CONTRACT_DB_URL: jdbc:postgresql://database:5432/contracts
       CONTRACT_DB_USER: contractiq
       CONTRACT_DB_PASSWORD: ${CONTRACTIQ_DB_PASSWORD:?Set a local database password}

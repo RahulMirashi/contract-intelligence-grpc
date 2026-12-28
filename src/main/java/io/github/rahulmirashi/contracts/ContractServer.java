@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import io.grpc.StatusRuntimeException;
 import io.grpc.Status;
 import io.grpc.Server;
+import io.grpc.ServerServiceDefinition;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import io.grpc.stub.StreamObserver;
 import java.io.IOException;
@@ -137,10 +138,23 @@ public final class ContractServer extends ContractServiceGrpc.ContractServiceImp
     }
 
     static Server start(int port, ContractStore store, GeminiClient gemini) throws IOException {
-        return NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", port))
+        return loopbackServer(port)
                 .maxInboundMessageSize(PdfIngestor.MAX_BYTES + 1024)
                 .addService(new ContractServer(store, gemini))
                 .build().start();
+    }
+
+    static Server startPublicDemo(int maxRequestBytes) throws IOException {
+        var methods = new ContractServer(null, null).bindService();
+        var demo = ServerServiceDefinition.builder(ContractServiceGrpc.SERVICE_NAME)
+                .addMethod(methods.getMethod(ContractServiceGrpc.getValidateTermsMethod().getFullMethodName()))
+                .addMethod(methods.getMethod(ContractServiceGrpc.getCalculatePaymentMethod().getFullMethodName()))
+                .build();
+        return loopbackServer(0).maxInboundMessageSize(maxRequestBytes).addService(demo).build().start();
+    }
+
+    private static NettyServerBuilder loopbackServer(int port) {
+        return NettyServerBuilder.forAddress(new InetSocketAddress("127.0.0.1", port));
     }
 
     public static void main(String[] args) throws IOException, InterruptedException, SQLException {

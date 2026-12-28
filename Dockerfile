@@ -20,5 +20,6 @@ COPY --from=build /project/lib ./lib
 COPY --from=build /project/target/classes ./classes
 COPY --from=ui /ui/dist ./dashboard/dist
 USER 10001:10001
+ENV CONTRACTIQ_MODE=public-demo
 EXPOSE 5180
 ENTRYPOINT ["java", "-Ddashboard.container=true", "-cp", "classes:lib/*", "io.github.rahulmirashi.contracts.DashboardServer"]

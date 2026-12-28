@@ -70,15 +70,15 @@ export type Payment = {
 export async function api<T>(method: string, data: object = {}): Promise<T> {
   if (demo && method !== "payment" && method !== "validate")
     return sampleRequest(method, data) as T;
+  const headers: Record<string, string> = { "X-Dashboard": "1" };
+  if (!(data instanceof File)) headers["Content-Type"] = "application/json";
   const res = await fetch("/api/" + method, {
     method: "POST",
-    headers: { "X-Dashboard": "1" },
+    headers,
     body: data instanceof File ? data : JSON.stringify(data),
   });
   if (!res.ok)
-    throw new Error(
-      (await res.text()) || "Request failed. Check the local server.",
-    );
+    throw new Error((await res.text()) || "Request failed. Try again shortly.");
   return res.json();
 }
 export const date = (v: string) =>

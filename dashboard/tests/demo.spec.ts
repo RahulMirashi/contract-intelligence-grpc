@@ -13,8 +13,12 @@ test("demo edits stay in memory while validation and payments use Java", async (
   });
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  await page.goto("/?demo");
+  const publicDemo = process.env.DASHBOARD_PUBLIC_DEMO === "true";
+  await page.goto(publicDemo ? "/" : "/?demo");
   await expect(page.getByText("Demo workspace")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Exit demo" })).toHaveCount(
+    publicDemo ? 0 : 1,
+  );
   await expect(page.locator(".ring strong")).toHaveText("12");
   await page.getByRole("button", { name: /Aurora Music/ }).click();
   await expect(page.locator("del")).toHaveText(["60.25%", /30 Sept? \d{4}/]);
