@@ -9,3 +9,5 @@ target/
 *.pem
 *.key
 /private/
+/dashboard/node_modules/
+/dashboard/dist/

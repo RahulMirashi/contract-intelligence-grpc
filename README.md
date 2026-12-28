@@ -5,6 +5,119 @@ It validates structured inputs and estimates the partner and platform shares of 
 It can extract draft terms from synthetic PDFs with Gemini and cite their source pages.
 With PostgreSQL enabled, it records contract history and [audits each extraction](#ai-usage-and-extraction-audit).
 
+![ContractIQ dashboard showing twelve fictional contracts and illustrative AI usage](docs/dashboard.png)
+
+## React and TypeScript dashboard
+
+The [dashboard](dashboard/src/main.tsx) runs locally on a trusted workstation
+with synthetic data. Use PowerShell 7, Node.js 24 with npm, JDK 17+ and Maven
+3.9+. Stop any standalone ContractServer first. Run from the repository root.
+
+```powershell
+npm.cmd --prefix dashboard ci
+npm.cmd --prefix dashboard run build
+./scripts/database.ps1
+mvn compile exec:java "-Dexec.mainClass=io.github.rahulmirashi.contracts.DashboardServer"
+```
+
+For subsequent starts, run `./scripts/dashboard.ps1` from PowerShell 7 in the
+repository root. It reuses the built UI, starts the local database and runs Java
+in the foreground. Keep that terminal open while using the dashboard.
+
+Open [the dashboard](http://127.0.0.1:5173) using that exact address. Ctrl+C
+stops both Java listeners. Stop PostgreSQL separately with
+`./scripts/database.ps1 stop` when you finish. For frontend development run
+`npm.cmd --prefix dashboard run watch` in another terminal and refresh the browser
+after rebuilding.
+
+### Try the local demo
+
+With the server running, open [the demo workspace](http://127.0.0.1:5173/?demo)
+or select **Try demo** on the overview. No Gemini key or PostgreSQL setup is
+needed for the demo. The Java service must be running for validation and payments.
+
+1. Open **Aurora Music** to compare the share and end date against version 1.
+   Select **Estimate payment** and enter 100000 to see the USD 65,250.00 partner share.
+2. On **Overview**, select **Sample draft**. Select a quotation under **Original
+   evidence** to highlight the matching passage in the two-page sample text.
+3. Edit the terms, save a pending contract and review the decision history.
+   Reload the page to restore all twelve fictional partners.
+
+The demo uses illustrative extraction results and usage figures. Edits live only
+in this tab's memory. The browser sends the terms to the local Java validator
+and payment calculator. It skips PDF uploads, Gemini calls and database access
+in this mode. This UI switch provides no access control over the server's other
+endpoints. Keep the application local.
+
+### How it works
+
+The [Java web adapter](src/main/java/io/github/rahulmirashi/contracts/DashboardServer.java)
+serves the Vite build and a same-origin API on loopback port 5173. It starts
+the existing gRPC service on port 50051 and calls it with the generated Java
+client. PDF uploads use binary request bodies. JSON requests use Protobuf field
+names, and decimal amounts cross the browser boundary as strings. A read-only
+query in ContractStore supplies latest contract versions and the 500 most recent
+audit rows. Refresh the workspace to see changes made by another client.
+
+- **Overview and contracts** count one latest version per contract. Search by
+  partner or ID, filter by decision, inspect a version or record its final
+  review. Revising the latest terms creates a new pending version.
+- **New contract** accepts manual terms or a local PDF preview. To enable the
+  optional Gemini action, set `GEMINI_API_KEY` in the Java server session before
+  starting Maven as described in [Gemini extraction](#gemini-extraction-explicit-opt-in).
+  Keep keys out of frontend files and Vite settings. Only confirming extraction
+  sends page text to the provider. The editor displays citations for the original
+  draft. Saving persists the terms, leaving the PDF and citations out of storage.
+- **Payments** uses the Java calculator with manual terms or a saved contract.
+- **AI usage** separates simulated test rows from service requests and displays
+  token coverage, latency, retries and estimated cost. The overview excludes
+  simulated requests. The free-tier estimate does not check the billing account.
+
+Without the database helper or database environment variables, manual estimates
+and local PDF preview still work. Storage and history require PostgreSQL. There
+is no authentication. Keep the listeners on loopback and use synthetic PDFs only.
+
+### Browser checks
+
+Run `mvn verify` to generate the synthetic PDF before starting the dashboard.
+With the dashboard running, use another terminal with Chrome installed.
+
+```powershell
+npm.cmd --prefix dashboard test
+```
+
+The default browser tests simulate Gemini and skip live extraction. To include contract writes,
+set `$env:DASHBOARD_DB_TEST = 'true'` in the test terminal before running them.
+This leaves a synthetic contract with an approved first version and a pending
+revision in the dashboard server's database.
+
+### Optional live dashboard check
+
+Start the dashboard with PostgreSQL and a free-tier Gemini key in the server
+terminal. Use the masked prompt in [Gemini extraction](#gemini-extraction-explicit-opt-in)
+before launching the dashboard. Restart any existing dashboard without a key.
+The live check expects the default model, `gemini-3.5-flash`.
+
+Run this in a second PowerShell terminal from the repository root. The test
+uses Chrome, consumes Gemini quota and writes an audit row. It does not save
+a contract. Keep the key in the first terminal only.
+
+```powershell
+$env:DASHBOARD_LIVE_TEST = 'true'
+try {
+    npm.cmd --prefix dashboard test -- live.spec.ts --headed
+} finally {
+    Remove-Item Env:DASHBOARD_LIVE_TEST -ErrorAction SilentlyContinue
+}
+```
+
+[The test](dashboard/tests/live.spec.ts) checks the three synthetic pages
+before sending their text to Gemini, verifies all six form fields and clicks
+each citation to check the highlighted quote. It also checks for a fresh
+PostgreSQL audit record. One verified run returned six citations, zero validation
+issues and 370 tokens in 10.07 seconds of extraction time, with no retries.
+These measurements describe one request. The demo workspace uses fictional data.
+
 ## Run locally
 
 Use a JDK with Java 17 support and Maven 3.9+. Run commands from the directory containing
@@ -336,5 +449,4 @@ ORDER BY v.contract_id, v.version;
 
 ## Next milestones
 
-1. Build a React and TypeScript dashboard for contract review and AI usage.
-2. Add Docker and GitHub Actions.
+Add Docker and GitHub Actions for repeatable builds and automated checks.

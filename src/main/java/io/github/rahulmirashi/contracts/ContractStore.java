@@ -37,6 +37,39 @@ final class ContractStore {
         }
     }
 
+    com.google.gson.JsonObject dashboard() throws SQLException {
+        // Only the latest version per contract is counted. Load older terms through GetContract.
+        String sql = """
+                SELECT json_build_object(
+                    'contracts', coalesce((
+                        SELECT json_agg(v ORDER BY v.created_at DESC)
+                        FROM (
+                            SELECT DISTINCT ON (contract_id) contract_id, version, partner_name,
+                                   revenue_share_bps, currency, start_date, end_date, payment_frequency,
+                                   created_at, coalesce(decision, 'PENDING') AS decision
+                            FROM contracts.contract_versions LEFT JOIN contracts.reviews USING (contract_id, version)
+                            ORDER BY contract_id, version DESC
+                        ) v
+                    ), '[]'),
+                    'usage', coalesce((
+                        SELECT json_agg(u ORDER BY u.started_at DESC)
+                        FROM (
+                            SELECT started_at, model, outcome, grpc_code, total_tokens, prompt_tokens,
+                                   candidate_tokens, thinking_tokens, attempts_with_totals, attempt_count,
+                                   retries, latency_ms, estimated_free_tier_usd, estimated_reference_usd
+                            FROM contracts.extraction_usage
+                            ORDER BY started_at DESC LIMIT 500
+                        ) u
+                    ), '[]')
+                )
+                """;
+        try (var connection = db.getConnection(); var query = connection.prepareStatement(sql);
+             var row = query.executeQuery()) {
+            row.next();
+            return com.google.gson.JsonParser.parseString(row.getString(1)).getAsJsonObject();
+        }
+    }
+
     void recordExtraction(ExtractionAudit audit) throws SQLException {
         long elapsed = audit.elapsedMillis();
         transaction(c -> {
